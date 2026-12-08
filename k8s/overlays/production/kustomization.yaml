@@ -7,6 +7,7 @@ resources:
   - ../../base
   - cluster-issuer.yaml
   - redirect-https.yaml
+  - networkpolicy-acme.yaml
 
 patches:
   - target:

@@ -34,6 +34,9 @@ resource "helm_release" "traefik" {
       # Every HTTP request is redirected to HTTPS. Let's Encrypt HTTP-01
       # validation follows the redirect, so certificates still get issued.
       web = {
+        # Let's Encrypt HTTP-01 challenges are answered over plain HTTP
+        # instead of being redirected.
+        allowACMEByPass = true
         http = {
           redirections = {
             entryPoint = { to = "websecure", scheme = "https", permanent = true }

@@ -8,6 +8,7 @@ kind: Kustomization
 resources:
   - ../../base
   - issuer.yaml
+  - networkpolicy-acme.yaml
 
 patches:
   - target:

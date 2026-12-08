@@ -250,7 +250,7 @@ k8s/
 | **Ingress** (Traefik) | Enruta `/api` y `/health` por host. En producción: TLS automático y redirección a HTTPS |
 | **HPA** (autoscaling/v2) | **Escalamiento horizontal** de 2 a 6 réplicas por CPU (70 %) y memoria (80 %), con estabilización para evitar oscilaciones |
 | **PodDisruptionBudget** | Al drenar un nodo o actualizar el clúster siempre queda al menos 1 réplica |
-| **NetworkPolicy** | Todo el tráfico entrante se deniega por defecto. La API solo acepta tráfico desde el namespace del Ingress y PostgreSQL solo desde la API |
+| **NetworkPolicy** | Todo el tráfico entrante se deniega por defecto. La API solo acepta tráfico desde el namespace del Ingress y PostgreSQL solo desde la API. En `azure`/`production` se permite además, solo desde Traefik, el pod temporal con el que cert-manager valida el certificado de Let's Encrypt |
 | **StatefulSet PostgreSQL** + PVC | Base compartida por todas las réplicas, con almacenamiento persistente |
 
 > **Por qué Traefik y no ingress-nginx:** el proyecto ingress-nginx fue retirado por Kubernetes
@@ -282,7 +282,7 @@ flowchart LR
 | AKS plano de control **Free**, 2 nodos (autoescalado hasta 3) | Cabe en la cuota de 6 vCPU de la suscripción. 2 nodos permiten repartir las 2 réplicas de la API |
 | Azure CNI overlay + **Cilium** | Aplica las NetworkPolicies de la app |
 | Actualizaciones automáticas de parches | `automatic_upgrade_channel = patch` y `node_os_upgrade_channel = NodeImage` |
-| Traefik con `azure-dns-label-name` | Nombre DNS público gratuito, sin comprar dominio, y redirección HTTP → HTTPS |
+| Traefik con `azure-dns-label-name` | Nombre DNS público gratuito, sin comprar dominio, y redirección HTTP → HTTPS (con `allowACMEByPass` para que Let's Encrypt pueda validar por HTTP) |
 | cert-manager + `Issuer` Let's Encrypt | Certificado TLS válido, emitido y renovado automáticamente |
 | ServiceAccount `github-actions-deployer` | El pipeline **solo** puede gestionar el namespace `demo-devops`, nunca el resto del clúster |
 
