@@ -284,6 +284,18 @@ jobs:
           sort codes.txt | uniq -c
           ! grep -qv '^200$' codes.txt
 
+      - name: Diagnostics on failure (published as annotations)
+        if: failure()
+        run: |
+          note() { printf '::error title=%s::%s
+' "$1" "$(cat | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s//%0D/g;s/
+/%0A/g')"; }
+          kubectl -n "$NAMESPACE" get pods -o wide 2>&1 | note pods
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp 2>&1 | tail -25 | note events
+          kubectl -n "$NAMESPACE" logs -l app.kubernetes.io/component=api --tail=20 --prefix 2>&1 | note api-logs
+          kubectl -n "$NAMESPACE" logs statefulset/postgres --tail=20 2>&1 | note postgres-logs
+          kubectl -n "$NAMESPACE" describe pods 2>&1 | grep -A12 -E '^Events:|State:' | tail -60 | note describe
+
       - name: Cluster state
         if: always()
         run: |

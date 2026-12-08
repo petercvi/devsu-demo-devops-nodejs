@@ -77,7 +77,7 @@ spec:
               path: /health
               port: http
             periodSeconds: 2
-            failureThreshold: 30
+            failureThreshold: 60   # 120s: covers the DB connection retries
           livenessProbe:
             httpGet:
               path: /health

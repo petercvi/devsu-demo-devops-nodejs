@@ -29,6 +29,8 @@ const config = {
         // Now it is opt-in, so data survives restarts and rolling updates.
         syncForce: toBool(process.env.DATABASE_SYNC_FORCE, false),
         logging: toBool(process.env.DATABASE_LOGGING, false),
+        connectRetries: toInt(process.env.DATABASE_CONNECT_RETRIES, 30),
+        connectRetryDelayMs: toInt(process.env.DATABASE_CONNECT_RETRY_DELAY_MS, 2000),
     },
 }
 

@@ -116,6 +116,7 @@ problemas que impedían ejecutarla de forma correcta en contenedores con varias 
 | `sequelize.sync({ force: true })` en cada arranque | **Borra todas las tablas** en cada reinicio o rolling update | Opcional con `DATABASE_SYNC_FORCE` (por defecto `false`) |
 | SQLite con 2+ réplicas | Cada pod tendría su propia base de datos y datos distintos | Soporte PostgreSQL (`DATABASE_DIALECT=postgres`); SQLite queda para desarrollo y tests |
 | Sin health checks | Kubernetes no puede saber si el pod está vivo o listo | `GET /health` (liveness) y `GET /ready` (readiness, valida la DB) |
+| Si la DB no está lista al arrancar, el proceso termina | `CrashLoopBackOff` con esperas crecientes | Reintentos de conexión configurables |
 | Sin manejo de `SIGTERM` | Peticiones cortadas durante despliegues | Apagado ordenado: cierra el servidor HTTP y luego el pool de DB |
 | `User.create(req.body)` | Asignación masiva (se puede enviar `id`) | Solo se guardan `dni` y `name` |
 | Dos altas simultáneas del mismo DNI | Error 500 por violación del índice único | Se captura `UniqueConstraintError` → 400 |
@@ -138,6 +139,7 @@ Cobertura: ~97 % de líneas y ~93 % de ramas, con umbral mínimo de 80 % que hac
 | `DATABASE_USER` / `DATABASE_PASSWORD` | — | Credenciales (en Kubernetes vienen del Secret) |
 | `DATABASE_SYNC_FORCE` | `false` | `true` recrea las tablas al iniciar (comportamiento original) |
 | `DATABASE_LOGGING` | `false` | Log de SQL |
+| `DATABASE_CONNECT_RETRIES` / `DATABASE_CONNECT_RETRY_DELAY_MS` | `30` / `2000` | Reintentos de conexión al arrancar (la DB puede iniciar después que la API) |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | Tiempo máximo del apagado ordenado |
 
 ---
