@@ -1,0 +1,42 @@
+# Azure AKS (created with terraform/azure). Public HTTPS endpoint:
+#   https://demo-devops-petercvi.chilecentral.cloudapp.azure.com/api/users
+# The Namespace is managed by Terraform, so it is removed from the base here:
+# the pipeline identity only has permissions inside the namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - issuer.yaml
+
+patches:
+  - target:
+      kind: Namespace
+      name: demo-devops
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: demo-devops
+  - target:
+      kind: Ingress
+      name: demo-devops-api
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: demo-devops-petercvi.chilecentral.cloudapp.azure.com
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts: ["demo-devops-petercvi.chilecentral.cloudapp.azure.com"]
+            secretName: demo-devops-api-tls
+      - op: add
+        path: /metadata/annotations
+        value:
+          cert-manager.io/issuer: letsencrypt-prod
+
+images:
+  - name: demo-devops-nodejs
+    newName: ghcr.io/petercvi/demo-devops-nodejs
+    newTag: latest

@@ -17,5 +17,5 @@ patches:
 
 images:
   - name: demo-devops-nodejs
-    newName: ghcr.io/OWNER/demo-devops-nodejs
+    newName: ghcr.io/petercvi/demo-devops-nodejs
     newTag: latest

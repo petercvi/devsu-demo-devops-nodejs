@@ -23,7 +23,5 @@ resources:
   - networkpolicy.yaml
   - ingress.yaml
 
-images:
-  - name: demo-devops-nodejs
-    newName: ghcr.io/OWNER/demo-devops-nodejs
-    newTag: latest
+# The image name/tag is set by each overlay (and by the pipeline with
+# `kustomize edit set image demo-devops-nodejs=<image>:<tag>`).

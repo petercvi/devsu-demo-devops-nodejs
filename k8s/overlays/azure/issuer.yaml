@@ -1,0 +1,16 @@
+# Namespaced Issuer (not ClusterIssuer) so the pipeline, which only has
+# rights inside this namespace, can manage it. cert-manager is installed by
+# Terraform.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
