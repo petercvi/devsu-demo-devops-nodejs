@@ -1,0 +1,22 @@
+# Local cluster: 1 control plane + 2 workers so the 2 API replicas land on
+# different nodes. Ports 80/443 of the host go to the Traefik NodePorts.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: demo-devops
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 80
+        protocol: TCP
+      - containerPort: 30443
+        hostPort: 443
+        protocol: TCP
+  - role: worker
+  - role: worker

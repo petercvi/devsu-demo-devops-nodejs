@@ -1,0 +1,27 @@
+# Traefik as Ingress Controller exposed through NodePorts mapped by kind.
+deployment:
+  replicas: 1
+nodeSelector:
+  ingress-ready: "true"
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+service:
+  type: NodePort
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443
+providers:
+  kubernetesIngress:
+    enabled: true
+    publishedService:
+      enabled: false
+  kubernetesCRD:
+    enabled: true
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik

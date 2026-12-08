@@ -1,0 +1,21 @@
+# Local cluster (kind / Docker Desktop). Used by the CI pipeline as well.
+# http://demo-devops.localtest.me resolves to 127.0.0.1 without editing /etc/hosts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+patches:
+  - target:
+      kind: Ingress
+      name: demo-devops-api
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: demo-devops.localtest.me
+
+images:
+  - name: demo-devops-nodejs
+    newName: ghcr.io/OWNER/demo-devops-nodejs
+    newTag: latest

@@ -1,0 +1,15 @@
+# Non-sensitive configuration. Credentials live in the Secret "demo-devops-db".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo-devops-config
+data:
+  NODE_ENV: production
+  PORT: "8000"
+  DATABASE_DIALECT: postgres
+  DATABASE_HOST: postgres
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: users
+  DATABASE_SYNC_FORCE: "false"
+  DATABASE_LOGGING: "false"
+  SHUTDOWN_TIMEOUT_MS: "20000"

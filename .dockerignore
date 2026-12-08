@@ -1,0 +1,20 @@
+# Only what the Dockerfile copies is needed in the build context.
+node_modules
+coverage
+tests
+k8s
+terraform
+docs
+.github
+.git
+.gitignore
+.env
+.env.*
+*.sqlite
+*.log
+Dockerfile
+.dockerignore
+README.md
+eslint.config.js
+jest.setup.js
+.babelrc

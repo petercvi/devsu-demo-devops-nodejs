@@ -1,0 +1,299 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  REGISTRY: ghcr.io
+  IMAGE_NAME: demo-devops-nodejs
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Code build, static analysis, unit tests and coverage
+  # ---------------------------------------------------------------------------
+  build-test:
+    name: Build, lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Code build (install locked dependencies)
+        run: npm ci
+
+      - name: Static code analysis (ESLint)
+        run: npm run lint
+
+      - name: Dependency audit (production, high+)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Unit tests + code coverage (threshold 80%)
+        run: npm run test:coverage
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e '
+              const t = require("./coverage/coverage-summary.json").total;
+              const rows = ["lines","statements","functions","branches"]
+                .map(k => `| ${k} | ${t[k].pct}% | ${t[k].covered}/${t[k].total} |`).join("\n");
+              console.log("### Code coverage\n\n| Metric | % | Covered |\n|---|---|---|\n" + rows);
+            ' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 2. Static security analysis of the source (SAST)
+  # ---------------------------------------------------------------------------
+  codeql:
+    name: CodeQL (SAST)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/analyze@v4
+
+  # ---------------------------------------------------------------------------
+  # 3. Kubernetes manifests validation against the API schemas
+  # ---------------------------------------------------------------------------
+  k8s-validate:
+    name: Validate Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz \
+            | tar xz -C /usr/local/bin kubeconform
+      - name: Render and validate overlays
+        run: |
+          for overlay in local production; do
+            echo "::group::$overlay"
+            kubectl kustomize "k8s/overlays/$overlay" | kubeconform -strict -summary \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            echo "::endgroup::"
+          done
+
+  # ---------------------------------------------------------------------------
+  # 4. Docker build -> vulnerability scan -> push (only scanned images are pushed)
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker build, scan & push
+    runs-on: ubuntu-latest
+    needs: [build-test, k8s-validate]
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Image coordinates
+        id: vars
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=${REGISTRY}/${owner}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Docker build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: |
+            ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
+            ${{ steps.vars.outputs.image }}:latest
+          build-args: |
+            APP_VERSION=${{ steps.vars.outputs.tag }}
+            VCS_REF=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test the container (healthcheck + API)
+        run: |
+          docker run -d --name smoke -p 8000:8000 "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy ] && break
+            sleep 2
+          done
+          docker inspect -f 'health={{.State.Health.Status}} user={{.Config.User}}' smoke
+          curl -fsS -X POST localhost:8000/api/users -H 'Content-Type: application/json' \
+            -d '{"dni":"0102030405","name":"Smoke"}'
+          curl -fsS localhost:8000/api/users | grep -q 0102030405
+          test "$(docker exec smoke id -u)" != "0"   # must not run as root
+          docker rm -f smoke
+
+      - name: Vulnerability scan (Trivy) - report
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" \
+            aquasec/trivy:latest image --format sarif --output /out/trivy.sarif \
+            "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
+
+      - name: Upload Trivy results to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
+
+      - name: Vulnerability scan (Trivy) - gate on fixable HIGH/CRITICAL
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image --exit-code 1 --ignore-unfixed \
+            --severity HIGH,CRITICAL "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker push
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
+          docker push "${{ steps.vars.outputs.image }}:latest"
+          echo "Pushed \`${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 5. Deploy to Kubernetes (ephemeral kind cluster: 1 control plane + 2 workers)
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to Kubernetes (kind)
+    runs-on: ubuntu-latest
+    needs: docker
+    if: github.event_name != 'pull_request'
+    environment:
+      name: kind-local
+    env:
+      IMAGE: ${{ needs.docker.outputs.image }}
+      TAG: ${{ needs.docker.outputs.tag }}
+      NAMESPACE: demo-devops
+      HOST: demo-devops.localtest.me
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          config: k8s/kind/kind-config.yaml
+          cluster_name: demo-devops
+
+      - name: Install metrics-server (needed by the HPA)
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+
+      - name: Install Traefik ingress controller
+        run: |
+          helm repo add traefik https://traefik.github.io/charts
+          helm upgrade --install traefik traefik/traefik -n traefik --create-namespace \
+            -f k8s/kind/traefik-values.yaml --wait --timeout 5m
+
+      - name: Pull the pushed image and load it into the cluster
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMAGE:$TAG"
+          kind load docker-image "$IMAGE:$TAG" --name demo-devops
+
+      - name: Create namespace and database Secret
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          kubectl apply -f k8s/base/namespace.yaml
+          # Use the repository secret when defined, otherwise a random one.
+          DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -base64 24)}"
+          kubectl -n "$NAMESPACE" create secret generic demo-devops-db \
+            --from-literal=DATABASE_USER=demo \
+            --from-literal=DATABASE_PASSWORD="$DB_PASSWORD" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy (kustomize)
+        working-directory: k8s/overlays/local
+        run: |
+          if ! command -v kustomize >/dev/null; then
+            curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+            sudo mv kustomize /usr/local/bin/
+          fi
+          kustomize edit set image "demo-devops-nodejs=$IMAGE:$TAG"
+          kubectl apply -k .
+          kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=180s
+          kubectl -n "$NAMESPACE" rollout status deployment/demo-devops-api --timeout=180s
+
+      - name: Smoke tests through the Ingress
+        run: |
+          base="http://$HOST"
+          for i in $(seq 1 30); do curl -fsS "$base/health" && break; sleep 2; done
+          echo
+          curl -fsS -X POST "$base/api/users" -H 'Content-Type: application/json' \
+            -d '{"dni":"0912345678","name":"Pipeline"}'; echo
+          # Both replicas share PostgreSQL: every request must see the user.
+          for i in $(seq 1 6); do curl -fsS "$base/api/users" | grep -q 0912345678; done
+          curl -fsS "$base/api/users/1"; echo
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/api/users" \
+            -H 'Content-Type: application/json' -d '{"dni":"0912345678","name":"Pipeline"}')
+          test "$code" = 400
+
+      - name: Rolling update keeps the service available (zero downtime)
+        run: |
+          base="http://$HOST"
+          ( for i in $(seq 1 120); do
+              curl -s -o /dev/null -w '%{http_code}\n' "$base/api/users"; sleep 0.25
+            done > codes.txt ) &
+          kubectl -n "$NAMESPACE" rollout restart deployment/demo-devops-api
+          kubectl -n "$NAMESPACE" rollout status deployment/demo-devops-api --timeout=180s
+          wait
+          sort codes.txt | uniq -c
+          ! grep -qv '^200$' codes.txt
+
+      - name: Cluster state
+        if: always()
+        run: |
+          {
+            echo '### Kubernetes deployment'
+            echo '```'
+            kubectl get nodes -o wide
+            echo
+            kubectl -n "$NAMESPACE" get deploy,sts,pods,svc,ingress,hpa,pdb,networkpolicy,configmap,secret -o wide
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          kubectl -n "$NAMESPACE" describe hpa demo-devops-api || true
+          kubectl -n "$NAMESPACE" logs -l app.kubernetes.io/component=api --tail=50 --prefix || true

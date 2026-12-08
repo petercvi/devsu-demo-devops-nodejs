@@ -1,0 +1,75 @@
+{
+  "name": "demo-devops-nodejs",
+  "version": "1.0.0",
+  "description": "Users API used in the Devsu DevOps technical test",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "lint": "eslint ."
+  },
+  "jest": {
+    "transform": {
+      "^.+\\.js$": "babel-jest"
+    },
+    "setupFiles": [
+      "<rootDir>/jest.setup.js"
+    ],
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/tests/**/*.test.js"
+    ],
+    "collectCoverageFrom": [
+      "**/*.js",
+      "!index.js",
+      "!healthcheck.js",
+      "!*.config.js",
+      "!jest.setup.js",
+      "!coverage/**",
+      "!node_modules/**",
+      "!tests/**",
+      "!k8s/**"
+    ],
+    "coverageReporters": [
+      "text",
+      "lcov",
+      "cobertura",
+      "json-summary"
+    ],
+    "coverageThreshold": {
+      "global": {
+        "branches": 80,
+        "functions": 80,
+        "lines": 80,
+        "statements": 80
+      }
+    }
+  },
+  "author": "Devsu",
+  "dependencies": {
+    "dotenv": "16.6.1",
+    "express": "4.22.3",
+    "pg": "8.23.1",
+    "sequelize": "6.37.8",
+    "sqlite3": "6.0.1",
+    "yup": "1.7.1"
+  },
+  "devDependencies": {
+    "@babel/preset-env": "7.29.17",
+    "@eslint/js": "9.39.5",
+    "babel-jest": "29.7.0",
+    "eslint": "9.39.5",
+    "globals": "15.15.0",
+    "jest": "29.7.0",
+    "supertest": "7.3.2"
+  },
+  "overrides": {
+    "tar": "8.1.5",
+    "uuid": "11.1.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

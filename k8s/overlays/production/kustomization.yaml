@@ -1,0 +1,58 @@
+# Production example: real DNS name, TLS issued by cert-manager (Let's Encrypt)
+# and HTTP -> HTTPS redirect in Traefik. Replace the host with your domain.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - cluster-issuer.yaml
+  - redirect-https.yaml
+
+patches:
+  - target:
+      kind: Ingress
+      name: demo-devops-api
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.demo-devops.example.com
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts: ["api.demo-devops.example.com"]
+            secretName: demo-devops-api-tls
+      - op: add
+        path: /metadata/annotations
+        value:
+          cert-manager.io/cluster-issuer: letsencrypt-prod
+          traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+          traefik.ingress.kubernetes.io/router.middlewares: demo-devops-redirect-https@kubernetescrd
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: demo-devops-api
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 10
+  - target:
+      kind: Deployment
+      name: demo-devops-api
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 20Gi
+
+images:
+  - name: demo-devops-nodejs
+    newName: ghcr.io/OWNER/demo-devops-nodejs
+    newTag: latest

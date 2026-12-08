@@ -1,0 +1,25 @@
+# Host and TLS are set per environment in the overlays.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: demo-devops-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: demo-devops.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-devops-api
+                port:
+                  name: http
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: demo-devops-api
+                port:
+                  name: http
