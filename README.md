@@ -7,9 +7,11 @@ GitHub Actions y despliegue en Kubernetes.
 |---|---|
 | Imagen Docker | [`Dockerfile`](Dockerfile) |
 | Pipeline como código | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) |
-| Manifiestos Kubernetes | [`k8s/`](k8s/) (kustomize: `base` + overlays `local` y `production`) |
-| Resultado de las ejecuciones | pestaña **Actions** del repositorio (resumen de cada job con cobertura y estado del clúster) |
-| Imagen publicada | GitHub Container Registry: `ghcr.io/<usuario>/demo-devops-nodejs` |
+| Manifiestos Kubernetes | [`k8s/`](k8s/) (kustomize: `base` + overlays `local`, `azure` y `production`) |
+| Infraestructura como código | [`terraform/azure/`](terraform/azure/): AKS + Traefik + cert-manager. Salidas en [`docs/evidence/`](docs/evidence/) |
+| **Endpoint público (HTTPS)** | https://demo-devops-petercvi.chilecentral.cloudapp.azure.com/api/users |
+| Resultado de las ejecuciones | [GitHub Actions](https://github.com/petercvi/devsu-demo-devops-nodejs/actions) (resumen de cada job con cobertura y estado del clúster) |
+| Imagen publicada | [`ghcr.io/petercvi/demo-devops-nodejs`](https://github.com/petercvi/devsu-demo-devops-nodejs/pkgs/container/demo-devops-nodejs) |
 
 ---
 
@@ -20,10 +22,11 @@ GitHub Actions y despliegue en Kubernetes.
 3. [Imagen Docker](#3-imagen-docker)
 4. [Pipeline CI/CD](#4-pipeline-cicd)
 5. [Kubernetes](#5-kubernetes)
-6. [Cómo ejecutarlo](#6-cómo-ejecutarlo)
-7. [Consideraciones para producción](#7-consideraciones-para-producción)
-8. [Requerimientos no cumplidos o parciales](#8-requerimientos-no-cumplidos-o-parciales)
-9. [API](#9-api)
+6. [Infraestructura en Azure con Terraform (puntos extra)](#6-infraestructura-en-azure-con-terraform-puntos-extra)
+7. [Cómo ejecutarlo](#7-cómo-ejecutarlo)
+8. [Consideraciones para producción](#8-consideraciones-para-producción)
+9. [Requerimientos no cumplidos o parciales](#9-requerimientos-no-cumplidos-o-parciales)
+10. [API](#10-api)
 
 ---
 
@@ -180,6 +183,7 @@ flowchart LR
     C --> D
     D[docker<br/>build · smoke test · Trivy · push GHCR]
     D -->|solo push a main| E[deploy<br/>kind 3 nodos · Traefik · metrics-server<br/>kubectl apply -k · smoke tests · rolling update sin caída]
+    E -->|si kind pasó| F[deploy-aks<br/>Azure AKS · imagen por digest sha256<br/>smoke tests HTTPS públicos]
 ```
 
 | Paso solicitado | Implementación |
@@ -191,20 +195,20 @@ flowchart LR
 | Docker build & push | Buildx → **GHCR** con tags `sha-<commit>` (inmutable, el que se despliega) y `latest` |
 | Vulnerability scan (opcional) | `npm audit` de dependencias + **Trivy** sobre la imagen: reporte SARIF en GitHub Security y bloqueo si hay HIGH/CRITICAL con parche disponible. **Solo se publican imágenes escaneadas.** |
 | Tests adicionales (opcional) | Smoke test del contenedor (healthcheck, API, usuario no-root), validación de manifiestos con kubeconform, smoke tests a través del Ingress y prueba de **rolling update sin caída** (120 peticiones durante el reinicio, todas deben responder 200) |
-| Despliegue en Kubernetes | Clúster **kind** efímero dentro del runner (1 control plane + 2 workers) con Traefik y metrics-server; `kustomize edit set image` fija el tag del commit y luego `kubectl apply -k` |
+| Despliegue en Kubernetes | 1) Clúster **kind** efímero dentro del runner (1 control plane + 2 workers) con Traefik y metrics-server. 2) Si kind pasa, **Azure AKS** (creado con Terraform). En ambos, `kustomize edit set image` fija la imagen **por digest** (`ghcr.io/...@sha256:...`) y luego `kubectl apply -k` |
 
 Otros detalles del pipeline:
 
 - `concurrency` cancela ejecuciones obsoletas de la misma rama.
 - Permisos mínimos del `GITHUB_TOKEN` por job.
 - La contraseña de la base sale del secret de repositorio `DB_PASSWORD`; si no existe, se genera una aleatoria.
+- **Despliegue por digest SHA-256**: Kubernetes ejecuta exactamente la imagen que se probó y escaneó con Trivy, aunque luego se mueva un tag.
+- Si un despliegue falla, el pipeline publica el estado de pods, eventos y logs como anotaciones del job para diagnosticar sin acceso al clúster.
 - **Dependabot** ([`.github/dependabot.yml`](.github/dependabot.yml)) actualiza npm, la imagen base y las Actions.
 
-> **Por qué kind dentro del pipeline:** la prueba permite un entorno local. Un clúster efímero en el
-> runner demuestra el despliegue real de punta a punta (Ingress, HPA, NetworkPolicy, Secrets,
-> rolling update) y deja la evidencia pública en GitHub Actions, sin depender de credenciales de
-> una nube. Para un clúster real solo cambia el paso de autenticación: `aws eks update-kubeconfig`,
-> `az aks get-credentials`, etc.
+> **Por qué kind y luego AKS:** el clúster efímero kind valida cada cambio de punta a punta
+> (Ingress, HPA, NetworkPolicy, Secrets, rolling update sin caída) sin tocar el entorno real. Solo
+> si pasa se promueve el mismo digest a AKS, el entorno público.
 
 ---
 
@@ -226,6 +230,7 @@ k8s/
 │   └── kustomization.yaml
 ├── overlays/
 │   ├── local/                # kind / Docker Desktop: host demo-devops.localtest.me
+│   ├── azure/                # AKS: host público + TLS con Issuer Let's Encrypt
 │   └── production/           # TLS cert-manager + Let's Encrypt, redirect HTTPS, 3-10 réplicas, 20Gi
 └── kind/                     # configuración del clúster local y valores de Traefik
 ```
@@ -234,7 +239,7 @@ k8s/
 |---|---|
 | **Namespace** con Pod Security `restricted` | Aislamiento; el API server rechaza pods que corran como root o con privilegios |
 | **ConfigMap** | Configuración no sensible, inyectada con `envFrom` |
-| **Secret** `demo-devops-db` | Credenciales de la DB. **No se versiona**: lo crea el pipeline desde GitHub Secrets (ver §7) |
+| **Secret** `demo-devops-db` | Credenciales de la DB. **No se versiona**: lo crea el pipeline desde GitHub Secrets (ver §6 y §8) |
 | **Deployment** (2 réplicas) | `maxUnavailable: 0` y `maxSurge: 1` (sin caída en despliegues); `topologySpreadConstraints` reparte réplicas entre nodos y zonas |
 | Probes | `startupProbe` y `livenessProbe` → `/health`; `readinessProbe` → `/ready`. Si la DB cae, el pod sale del balanceo pero **no se reinicia** |
 | `preStop: sleep 5` + `terminationGracePeriodSeconds` | Da tiempo a que el Ingress deje de enviar tráfico antes del `SIGTERM` |
@@ -254,7 +259,64 @@ k8s/
 
 ---
 
-## 6. Cómo ejecutarlo
+## 6. Infraestructura en Azure con Terraform (puntos extra)
+
+Carpeta [`terraform/azure/`](terraform/azure/). Crea el entorno público donde el pipeline despliega
+la aplicación:
+
+```mermaid
+flowchart LR
+    tf[Terraform] --> rg[Resource Group<br/>rg-demo-devops]
+    rg --> aks[AKS 1.36 · plano de control Free<br/>2-3 nodos B2s_v2 autoescalables<br/>Azure CNI overlay + Cilium]
+    tf --> h1[Helm: Traefik<br/>LoadBalancer + DNS público]
+    tf --> h2[Helm: cert-manager]
+    tf --> ns[Namespace demo-devops<br/>PSA restricted]
+    tf --> sa[ServiceAccount del pipeline<br/>rol admin solo en el namespace]
+    h1 --> ip((IP pública<br/>demo-devops-petercvi.chilecentral.cloudapp.azure.com))
+    sa -.KUBE_CONFIG.-> gha[GitHub Actions]
+```
+
+| Recurso | Decisión |
+|---|---|
+| Región `chilecentral` | La suscripción Azure for Students solo permite 5 regiones; es la única de ellas que ofrece `Standard_B2s_v2` y la más cercana |
+| AKS plano de control **Free**, 2 nodos (autoescalado hasta 3) | Cabe en la cuota de 6 vCPU de la suscripción. 2 nodos permiten repartir las 2 réplicas de la API |
+| Azure CNI overlay + **Cilium** | Aplica las NetworkPolicies de la app |
+| Actualizaciones automáticas de parches | `automatic_upgrade_channel = patch` y `node_os_upgrade_channel = NodeImage` |
+| Traefik con `azure-dns-label-name` | Nombre DNS público gratuito, sin comprar dominio, y redirección HTTP → HTTPS |
+| cert-manager + `Issuer` Let's Encrypt | Certificado TLS válido, emitido y renovado automáticamente |
+| ServiceAccount `github-actions-deployer` | El pipeline **solo** puede gestionar el namespace `demo-devops`, nunca el resto del clúster |
+
+Evidencia de la ejecución: [`docs/evidence/terraform-apply.txt`](docs/evidence/terraform-apply.txt) y
+[`docs/evidence/terraform-output.txt`](docs/evidence/terraform-output.txt).
+
+```bash
+cd terraform/azure
+cp terraform.tfvars.example terraform.tfvars   # subscription_id, dns_label...
+az login
+terraform init
+terraform plan -out tfplan
+terraform apply tfplan
+terraform output
+# Credencial del pipeline (va directo al secreto, sin mostrarse):
+terraform output -raw deployer_kubeconfig | gh secret set KUBE_CONFIG
+# Al terminar la revisión:
+terraform destroy
+```
+
+### Manejo de secretos (el repositorio es público)
+
+| Qué | Cómo se protege |
+|---|---|
+| Contraseña de PostgreSQL | Aleatoria (`openssl rand`, 192 bits), guardada como secreto de GitHub `DB_PASSWORD`. PostgreSQL la almacena como hash **SCRAM-SHA-256** |
+| Secretos de GitHub (`DB_PASSWORD`, `KUBE_CONFIG`) | Cifrados por GitHub (libsodium sealed box) y enmascarados en los logs |
+| Secret de Kubernetes | Nunca se versiona (el YAML solo usaría base64): lo crea el pipeline. AKS cifra etcd en reposo |
+| `KUBE_CONFIG` | Token de una ServiceAccount con permisos **solo** en el namespace de la app |
+| Estado de Terraform / `terraform.tfvars` | Solo locales, excluidos en `.gitignore` (el estado contiene credenciales) |
+| Imagen | Desplegada por digest `@sha256:`, el mismo artefacto que se escaneó |
+
+---
+
+## 7. Cómo ejecutarlo
 
 ### Local con Node (SQLite)
 
@@ -321,7 +383,7 @@ falta editar el archivo hosts.
 
 ---
 
-## 7. Consideraciones para producción
+## 8. Consideraciones para producción
 
 Lo implementado está preparado para producción. Estos son los puntos que cambiarían en un
 entorno real, la mayoría ya preparados en `k8s/overlays/production`:
@@ -334,24 +396,27 @@ entorno real, la mayoría ya preparados en `k8s/overlays/production`:
 | **Secretos** | No versionar Secrets: usar External Secrets Operator (AWS Secrets Manager / Azure Key Vault) o Sealed Secrets. Activar el cifrado de Secrets en etcd |
 | **Migraciones** | Reemplazar `sequelize.sync()` por migraciones versionadas ejecutadas en un `Job` (o hook de Argo CD) antes del rollout, para evitar que varias réplicas modifiquen el esquema a la vez |
 | **Despliegue** | GitOps con Argo CD o Flux. Ambientes dev → staging → prod con aprobación manual (GitHub Environments) |
-| **Cadena de suministro** | Firmar la imagen con cosign, generar SBOM y desplegar por digest (`@sha256:`) en vez de por tag |
+| **Cadena de suministro** | Ya se despliega por digest (`@sha256:`). Siguiente paso: firmar la imagen con cosign y generar SBOM |
+| **Credenciales del pipeline** | Reemplazar el token de `KUBE_CONFIG` por OIDC (Workload Identity Federation), sin secretos de larga duración, y restringir el API server a rangos de IP autorizados |
+| **Estado de Terraform** | Backend remoto en Azure Storage (cifrado, con bloqueo y versionado) en lugar del estado local |
 | **Observabilidad** | Logs JSON hacia Loki/CloudWatch, métricas Prometheus (`/metrics`) y alertas, trazas con OpenTelemetry |
 | **Seguridad perimetral** | WAF y rate limiting en el Ingress, cabeceras de seguridad (helmet) |
 | **Escalado** | Cluster Autoscaler o Karpenter para nodos; HPA con métricas de peticiones por segundo |
 
 ---
 
-## 8. Requerimientos no cumplidos o parciales
+## 9. Requerimientos no cumplidos o parciales
 
 | Requerimiento | Estado | Motivo |
 |---|---|---|
-| URL pública del endpoint | No disponible | La prueba permite un entorno local. El despliegue se demuestra en kind dentro de GitHub Actions; la evidencia (smoke tests a través del Ingress, `kubectl get` de todos los recursos, logs) queda en el resumen de cada ejecución del job `deploy` |
-| Puntos extra: IaC en nube pública | No incluido | Requiere una cuenta cloud con facturación. Los manifiestos ya están separados por overlays para apuntar a un clúster administrado (EKS/AKS/GKE) creado con Terraform |
-| PostgreSQL en alta disponibilidad | Parcial | Una sola instancia en StatefulSet es suficiente para la prueba. En producción se usaría un servicio administrado o un operador (CloudNativePG) |
+| URL pública del endpoint | Cumplido, temporal | Disponible mientras dure la revisión; luego se ejecuta `terraform destroy` para no consumir el crédito de la suscripción de estudiante |
+| Dominio propio | Parcial | Se usa el DNS gratuito de Azure (`*.cloudapp.azure.com`) con certificado TLS válido de Let's Encrypt. Con un dominio propio solo cambia el host del Ingress más un registro CNAME |
+| PostgreSQL en alta disponibilidad | Parcial | Una sola instancia en StatefulSet es suficiente para la prueba. En producción se usaría Azure Database for PostgreSQL o un operador (CloudNativePG) |
+| Estado remoto de Terraform | Parcial | Estado local (fuera de git, contiene credenciales). En equipo se usaría el backend `azurerm` comentado en `versions.tf` |
 
 ---
 
-## 9. API
+## 10. API
 
 | Método | Ruta | Respuestas |
 |---|---|---|

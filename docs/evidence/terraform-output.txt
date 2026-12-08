@@ -1,0 +1,8 @@
+aks_cluster_name = "aks-demo-devops"
+aks_kubernetes_version = "1.36.5"
+app_fqdn = "demo-devops-petercvi.chilecentral.cloudapp.azure.com"
+app_url = "https://demo-devops-petercvi.chilecentral.cloudapp.azure.com/api/users"
+deployer_kubeconfig = <sensitive>
+get_credentials_command = "az aks get-credentials -g rg-demo-devops -n aks-demo-devops"
+ingress_public_ip = "57.156.20.214"
+resource_group = "rg-demo-devops"

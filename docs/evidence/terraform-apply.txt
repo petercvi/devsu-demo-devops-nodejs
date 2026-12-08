@@ -12,3 +12,62 @@ azurerm_kubernetes_cluster.this: Still creating... [01m00s elapsed]
 azurerm_kubernetes_cluster.this: Still creating... [01m10s elapsed]
 azurerm_kubernetes_cluster.this: Still creating... [01m20s elapsed]
 azurerm_kubernetes_cluster.this: Still creating... [01m30s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m40s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m50s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m00s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m10s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m20s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m30s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m40s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [02m50s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m00s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m10s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m20s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m30s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m40s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [03m50s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [04m00s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [04m10s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [04m20s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [04m30s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [04m40s elapsed]
+azurerm_kubernetes_cluster.this: Creation complete after 4m44s [id=/subscriptions/62ba982f-fc3c-41dd-9c1b-9f5c848a26a4/resourceGroups/rg-demo-devops/providers/Microsoft.ContainerService/managedClusters/aks-demo-devops]
+kubernetes_namespace.app: Creating...
+helm_release.traefik: Creating...
+kubernetes_namespace.app: Creation complete after 1s [id=demo-devops]
+kubernetes_service_account.deployer: Creating...
+helm_release.cert_manager: Creating...
+kubernetes_service_account.deployer: Creation complete after 1s [id=demo-devops/github-actions-deployer]
+kubernetes_role_binding.deployer: Creating...
+kubernetes_secret.deployer_token: Creating...
+kubernetes_role_binding.deployer: Creation complete after 0s [id=demo-devops/github-actions-deployer]
+kubernetes_secret.deployer_token: Creation complete after 1s [id=demo-devops/github-actions-deployer-token]
+helm_release.traefik: Still creating... [00m10s elapsed]
+helm_release.cert_manager: Still creating... [00m10s elapsed]
+helm_release.traefik: Still creating... [00m20s elapsed]
+helm_release.cert_manager: Still creating... [00m20s elapsed]
+helm_release.traefik: Still creating... [00m30s elapsed]
+helm_release.cert_manager: Still creating... [00m30s elapsed]
+helm_release.traefik: Still creating... [00m40s elapsed]
+helm_release.cert_manager: Still creating... [00m40s elapsed]
+helm_release.traefik: Still creating... [00m50s elapsed]
+helm_release.cert_manager: Still creating... [00m50s elapsed]
+helm_release.traefik: Creation complete after 52s [id=traefik]
+data.kubernetes_service.traefik: Reading...
+data.kubernetes_service.traefik: Read complete after 0s [id=traefik/traefik]
+helm_release.cert_manager: Still creating... [01m00s elapsed]
+helm_release.cert_manager: Still creating... [01m10s elapsed]
+helm_release.cert_manager: Creation complete after 1m15s [id=cert-manager]
+
+Apply complete! Resources: 8 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+aks_cluster_name = "aks-demo-devops"
+aks_kubernetes_version = "1.36.5"
+app_fqdn = "demo-devops-petercvi.chilecentral.cloudapp.azure.com"
+app_url = "https://demo-devops-petercvi.chilecentral.cloudapp.azure.com/api/users"
+deployer_kubeconfig = <sensitive>
+get_credentials_command = "az aks get-credentials -g rg-demo-devops -n aks-demo-devops"
+ingress_public_ip = "57.156.20.214"
+resource_group = "rg-demo-devops"
