@@ -139,3 +139,5 @@ k8s/**/secrets.env
 *.tfvars
 !*.tfvars.example
 crash.log
+*.tfplan
+tfplan
