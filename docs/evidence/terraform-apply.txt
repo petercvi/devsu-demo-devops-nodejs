@@ -1,0 +1,14 @@
+azurerm_resource_group.this: Creating...
+azurerm_resource_group.this: Still creating... [00m10s elapsed]
+azurerm_resource_group.this: Still creating... [00m20s elapsed]
+azurerm_resource_group.this: Creation complete after 30s [id=/subscriptions/62ba982f-fc3c-41dd-9c1b-9f5c848a26a4/resourceGroups/rg-demo-devops]
+azurerm_kubernetes_cluster.this: Creating...
+azurerm_kubernetes_cluster.this: Still creating... [00m10s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [00m20s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [00m30s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [00m40s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [00m50s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m00s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m10s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m20s elapsed]
+azurerm_kubernetes_cluster.this: Still creating... [01m30s elapsed]

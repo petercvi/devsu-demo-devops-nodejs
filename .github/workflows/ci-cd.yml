@@ -118,6 +118,7 @@ jobs:
     outputs:
       image: ${{ steps.vars.outputs.image }}
       tag: ${{ steps.vars.outputs.tag }}
+      ref: ${{ steps.push.outputs.ref }}
     steps:
       - uses: actions/checkout@v5
 
@@ -185,12 +186,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker push
+      - name: Docker push (and resolve the immutable sha256 digest)
+        id: push
         if: github.event_name != 'pull_request'
         run: |
-          docker push "${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}"
-          docker push "${{ steps.vars.outputs.image }}:latest"
-          echo "Pushed \`${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          image="${{ steps.vars.outputs.image }}"
+          docker push "$image:${{ steps.vars.outputs.tag }}"
+          docker push "$image:latest"
+          # Deployments use image@sha256:<digest>: Kubernetes runs exactly the
+          # bytes that were tested and scanned, even if a tag is moved later.
+          ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:${{ steps.vars.outputs.tag }}" | grep "^$image@sha256:" | head -1)
+          test -n "$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$image:${{ steps.vars.outputs.tag }}\` - digest \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 5. Deploy to Kubernetes (ephemeral kind cluster: 1 control plane + 2 workers)
@@ -205,6 +213,7 @@ jobs:
     env:
       IMAGE: ${{ needs.docker.outputs.image }}
       TAG: ${{ needs.docker.outputs.tag }}
+      IMAGE_REF: ${{ needs.docker.outputs.ref }}
       NAMESPACE: demo-devops
       HOST: demo-devops.localtest.me
     steps:
@@ -253,7 +262,7 @@ jobs:
             curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
             sudo mv kustomize /usr/local/bin/
           fi
-          kustomize edit set image "demo-devops-nodejs=$IMAGE:$TAG"
+          kustomize edit set image "demo-devops-nodejs=$IMAGE_REF"
           kubectl apply -k .
           kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=180s
           kubectl -n "$NAMESPACE" rollout status deployment/demo-devops-api --timeout=180s
@@ -308,3 +317,95 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           kubectl -n "$NAMESPACE" describe hpa demo-devops-api || true
           kubectl -n "$NAMESPACE" logs -l app.kubernetes.io/component=api --tail=50 --prefix || true
+
+  # ---------------------------------------------------------------------------
+  # 6. Deploy to Azure AKS (infrastructure created with terraform/azure).
+  #    Runs only when the repository secret KUBE_CONFIG exists. That kubeconfig
+  #    belongs to a ServiceAccount that can only manage the demo-devops namespace.
+  # ---------------------------------------------------------------------------
+  deploy-aks:
+    name: Deploy to Azure AKS
+    runs-on: ubuntu-latest
+    needs: [docker, deploy]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment:
+      name: azure-aks
+      url: https://demo-devops-petercvi.chilecentral.cloudapp.azure.com/api/users
+    env:
+      IMAGE: ${{ needs.docker.outputs.image }}
+      TAG: ${{ needs.docker.outputs.tag }}
+      IMAGE_REF: ${{ needs.docker.outputs.ref }}
+      NAMESPACE: demo-devops
+      HOST: demo-devops-petercvi.chilecentral.cloudapp.azure.com
+    steps:
+      - name: Check cluster credentials
+        id: creds
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::KUBE_CONFIG secret not set: AKS deployment skipped."
+          else
+            mkdir -p ~/.kube && printf '%s' "$KUBE_CONFIG" > ~/.kube/config && chmod 600 ~/.kube/config
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.creds.outputs.enabled == 'true'
+
+      - name: Database Secret (from repository secret DB_PASSWORD)
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          # Only created the first time: the password must not change while
+          # PostgreSQL already holds data initialised with it.
+          if ! kubectl -n "$NAMESPACE" get secret demo-devops-db >/dev/null 2>&1; then
+            DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -base64 24)}"
+            kubectl -n "$NAMESPACE" create secret generic demo-devops-db \
+              --from-literal=DATABASE_USER=demo \
+              --from-literal=DATABASE_PASSWORD="$DB_PASSWORD"
+          fi
+
+      - name: Deploy (kustomize)
+        if: steps.creds.outputs.enabled == 'true'
+        working-directory: k8s/overlays/azure
+        run: |
+          if ! command -v kustomize >/dev/null; then
+            curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+            sudo mv kustomize /usr/local/bin/
+          fi
+          kustomize edit set image "demo-devops-nodejs=$IMAGE_REF"
+          kubectl apply -k .
+          kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=300s
+          kubectl -n "$NAMESPACE" rollout status deployment/demo-devops-api --timeout=300s
+
+      - name: Smoke tests on the public HTTPS endpoint
+        if: steps.creds.outputs.enabled == 'true'
+        run: |
+          base="https://$HOST"
+          # The first deployment waits for Let's Encrypt to issue the certificate.
+          for i in $(seq 1 60); do curl -fsS "$base/health" && break; sleep 5; done
+          echo
+          curl -fsS "$base/api/users"; echo
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://$HOST/api/users")
+          echo "HTTP -> $code (expect 301/308 redirect to HTTPS)"
+          echo "### Public endpoint: $base/api/users" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnostics on failure (published as annotations)
+        if: failure() && steps.creds.outputs.enabled == 'true'
+        run: |
+          note() { msg=$(tail -c 3500 | tr -d '\r' | awk 'BEGIN{ORS="%0A"} {gsub(/%/,"%25"); print}'); echo "::error title=$1::$msg"; }
+          kubectl -n "$NAMESPACE" get pods,certificate,challenge -o wide 2>&1 | note aks-pods
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp 2>&1 | tail -25 | note aks-events
+
+      - name: Cluster state
+        if: always() && steps.creds.outputs.enabled == 'true'
+        run: |
+          {
+            echo '### AKS deployment'
+            echo '```'
+            kubectl -n "$NAMESPACE" get deploy,sts,pods,svc,ingress,hpa,pdb,networkpolicy,certificate -o wide
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
