@@ -287,7 +287,7 @@ kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/late
 kubectl -n kube-system patch deployment metrics-server --type=json \
   -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
 helm repo add traefik https://traefik.github.io/charts
-helm upgrade --install traefik traefik/traefik -n traefik --create-namespace \
+helm upgrade --install traefik traefik/traefik --version 43.1.0 -n traefik --create-namespace \
   -f k8s/kind/traefik-values.yaml --wait
 
 # 3. Imagen
